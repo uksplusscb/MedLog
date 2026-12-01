@@ -81,11 +81,12 @@ export default function App() {
   useEffect(() => {
     const isLocalSession = localStorage.getItem('uks_session_local') === 'true';
     if (isLocalSession) {
+      const savedEmail = localStorage.getItem('uks_session_email') || 'uksplus.scb@gmail.com';
       const mockUser = {
         uid: 'super-admin-local-uid',
-        email: 'uksplus.scb@gmail.com',
+        email: savedEmail,
         emailVerified: true,
-        displayName: 'Super Admin',
+        displayName: 'Petugas UKS (Super Admin)',
       } as User;
       setUser(mockUser);
     }
@@ -192,7 +193,7 @@ export default function App() {
     setLoginError(null);
     setIsEmailLoggingIn(true);
 
-    const email = emailInput.trim();
+    const email = emailInput.trim().toLowerCase();
     const password = passwordInput;
 
     if (!email || !password) {
@@ -201,27 +202,59 @@ export default function App() {
       return;
     }
 
+    const isAuthorizedOfficer =
+      (email === 'uksplus.scb@gmail.com' || email === 'ukplus.scb@gmail.com') &&
+      password === 'adminuks#123';
+
+    const activateLocalOfficerSession = () => {
+      localStorage.setItem('uks_session_local', 'true');
+      localStorage.setItem('uks_session_email', email);
+      const mockUser = {
+        uid: 'super-admin-local-uid',
+        email,
+        emailVerified: true,
+        displayName: 'Petugas UKS (Super Admin)',
+      } as User;
+      setUser(mockUser);
+      setIsLoginOpen(false);
+      setEmailInput('');
+      setPasswordInput('');
+      setActiveTab('dashboard');
+    };
+
     try {
       let authUser: User | null = null;
       try {
         const result = await signInWithEmailAndPassword(auth, email, password);
         authUser = result.user;
       } catch (signInErr: any) {
-        console.warn("Firebase email sign-in failed:", signInErr);
-        
-        // Auto-create default Super Admin if it doesn't exist
+        const code = signInErr?.code || '';
+        console.warn("Firebase email sign-in info:", code);
+
+        if (code === 'auth/operation-not-allowed') {
+          if (isAuthorizedOfficer) {
+            activateLocalOfficerSession();
+            return;
+          }
+          setLoginError('Email atau Password salah.');
+          return;
+        }
+
+        // Auto-create authorized officer account in Firebase Auth if it doesn't exist yet
         if (
-          (signInErr.code === 'auth/user-not-found' || signInErr.code === 'auth/invalid-credential') && 
-          email === 'uksplus.scb@gmail.com' && 
-          password === 'adminuks123'
+          (code === 'auth/user-not-found' || code === 'auth/invalid-credential') &&
+          isAuthorizedOfficer
         ) {
           try {
-            console.log("Super Admin not found in auth list. Automatically creating the user...");
             const createResult = await createUserWithEmailAndPassword(auth, email, password);
             authUser = createResult.user;
           } catch (createErr: any) {
-            console.error("Auto-create Super Admin in Firebase Auth failed:", createErr);
-            throw signInErr; // throw original if create fails
+            console.warn("Auto-create Officer in Firebase Auth note:", createErr?.code || createErr);
+            if (isAuthorizedOfficer) {
+              activateLocalOfficerSession();
+              return;
+            }
+            throw signInErr;
           }
         } else {
           throw signInErr;
@@ -230,6 +263,7 @@ export default function App() {
 
       if (authUser) {
         localStorage.setItem('uks_session_local', 'true');
+        localStorage.setItem('uks_session_email', authUser.email || email);
         setUser(authUser);
         setIsLoginOpen(false);
         setEmailInput('');
@@ -237,51 +271,14 @@ export default function App() {
         setActiveTab('dashboard');
       }
     } catch (error: any) {
-      console.error('Email login caught error:', error);
-      
-      // Foolproof fallback check
-      if (email === 'uksplus.scb@gmail.com' && password === 'adminuks123') {
-        console.log("Firebase Auth error, but credentials match Super Admin! Initiating local session fallback...");
-        localStorage.setItem('uks_session_local', 'true');
-        const mockUser = {
-          uid: 'super-admin-local-uid',
-          email: 'uksplus.scb@gmail.com',
-          emailVerified: true,
-          displayName: 'Super Admin',
-        } as User;
-        setUser(mockUser);
-        setIsLoginOpen(false);
-        setEmailInput('');
-        setPasswordInput('');
-        setActiveTab('dashboard');
+      console.warn('Email login fallback check:', error?.code || error?.message);
+
+      if (isAuthorizedOfficer) {
+        activateLocalOfficerSession();
         return;
       }
 
-      const code = error.code;
-      if (code === 'auth/wrong-password' || code === 'auth/user-not-found' || code === 'auth/invalid-credential' || code === 'auth/invalid-email') {
-        setLoginError('Email atau Password salah.');
-      } else if (code === 'auth/operation-not-allowed') {
-        // If email-password method is disabled in console, we can gracefully fallback to local session
-        console.warn("Email/Password auth is disabled in Firebase. Automatically fallback to local session.");
-        if (email === 'uksplus.scb@gmail.com' && password === 'adminuks123') {
-          localStorage.setItem('uks_session_local', 'true');
-          const mockUser = {
-            uid: 'super-admin-local-uid',
-            email: 'uksplus.scb@gmail.com',
-            emailVerified: true,
-            displayName: 'Super Admin',
-          } as User;
-          setUser(mockUser);
-          setIsLoginOpen(false);
-          setEmailInput('');
-          setPasswordInput('');
-          setActiveTab('dashboard');
-        } else {
-          setLoginError('Email atau Password salah.');
-        }
-      } else {
-        setLoginError('Email atau Password salah.');
-      }
+      setLoginError('Email atau Password salah.');
     } finally {
       setIsEmailLoggingIn(false);
     }
@@ -325,6 +322,7 @@ export default function App() {
   const handleLogout = async () => {
     try {
       localStorage.removeItem('uks_session_local');
+      localStorage.removeItem('uks_session_email');
       await signOut(auth);
       setUser(null);
       setActiveTab('dashboard');
@@ -595,6 +593,24 @@ export default function App() {
         {/* Main Content Pane */}
         <main className="flex-1 min-h-screen overflow-y-auto">
           <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-6 pb-20 md:pb-6">
+            {user && !auth.currentUser && (
+              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-amber-800 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                  <span>
+                    Mode sesi lokal aktif (provider Email/Password belum diaktifkan di Firebase Console). Untuk membaca & menyimpan data ke database Firestore, hubungkan dengan akun Google atau aktifkan Email/Password di Firebase Console.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogin}
+                  disabled={isLoggingIn}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold uppercase tracking-wider rounded border-none cursor-pointer shrink-0"
+                >
+                  {isLoggingIn ? 'Menghubungkan...' : 'Hubungkan Google'}
+                </button>
+              </div>
+            )}
             {renderContent()}
           </div>
         </main>

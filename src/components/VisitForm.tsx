@@ -877,7 +877,7 @@ export default function VisitForm({ onSuccess, editVisit, onCancel }: VisitFormP
     setError(null);
 
     try {
-      if (!auth.currentUser) throw new Error('Anda harus masuk terlebih dahulu');
+      if (!auth.currentUser) throw new Error('Sesi Firebase Auth belum aktif. Silakan klik "Hubungkan Google" di bagian atas atau aktifkan Email/Password di Firebase Console.');
 
       // Client-side validation
       const validationErrors: string[] = [];
@@ -953,7 +953,7 @@ export default function VisitForm({ onSuccess, editVisit, onCancel }: VisitFormP
 
       // 2. Validate Authentication
       if (!auth.currentUser) {
-        throw new Error('Sesi anda telah berakhir. Silakan login kembali.');
+        throw new Error('Sesi Firebase Auth belum aktif. Silakan klik "Hubungkan Google" di bagian atas atau aktifkan Email/Password di Firebase Console.');
       }
 
       // 3. Create Timestamp Safely
