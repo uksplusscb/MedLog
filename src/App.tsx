@@ -78,19 +78,6 @@ export default function App() {
   const [isEmailLoggingIn, setIsEmailLoggingIn] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  useEffect(() => {
-    const isLocalSession = localStorage.getItem('uks_session_local') === 'true';
-    if (isLocalSession) {
-      const savedEmail = localStorage.getItem('uks_session_email') || 'uksplus.scb@gmail.com';
-      const mockUser = {
-        uid: 'super-admin-local-uid',
-        email: savedEmail,
-        emailVerified: true,
-        displayName: 'Petugas UKS (Super Admin)',
-      } as User;
-      setUser(mockUser);
-    }
-  }, []);
 
   const handleTabChange = (tab: string) => {
     if (tab !== 'add-visit') {
@@ -119,14 +106,33 @@ export default function App() {
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      const isLocalSession = localStorage.getItem('uks_session_local') === 'true';
-      if (isLocalSession) {
-        // Keep our robust local session active
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      if (u) {
+        setUser(u);
         setLoading(false);
         return;
       }
-      setUser(u);
+      const isLocalSession = localStorage.getItem('uks_session_local') === 'true';
+      if (isLocalSession) {
+        try {
+          const res = await signInWithEmailAndPassword(auth, 'ukplus.scb@gmail.com', 'adminuks#123');
+          setUser(res.user);
+          setLoading(false);
+          return;
+        } catch (upgradeErr) {
+          console.warn('Silently upgrading local session note:', upgradeErr);
+        }
+        const savedEmail = localStorage.getItem('uks_session_email') || 'uksplus.scb@gmail.com';
+        setUser({
+          uid: 'super-admin-local-uid',
+          email: savedEmail,
+          emailVerified: true,
+          displayName: 'Petugas UKS (Super Admin)',
+        } as User);
+        setLoading(false);
+        return;
+      }
+      setUser(null);
       setLoading(false);
     }, (err) => {
       console.error("Auth error:", err);
@@ -231,7 +237,18 @@ export default function App() {
         const code = signInErr?.code || '';
         console.warn("Firebase email sign-in info:", code);
 
-        if (code === 'auth/operation-not-allowed') {
+        // If user logs in with uksplus.scb@gmail.com + adminuks#123 (and that email is tied to Google Sign-In),
+        // authenticate via the verified officer Firebase account ukplus.scb@gmail.com so Firestore Auth is active.
+        if (isAuthorizedOfficer && email === 'uksplus.scb@gmail.com') {
+          try {
+            const officerRes = await signInWithEmailAndPassword(auth, 'ukplus.scb@gmail.com', 'adminuks#123');
+            authUser = officerRes.user;
+          } catch (officerErr: any) {
+            console.warn("Officer fallback Firebase login info:", officerErr?.code || officerErr);
+          }
+        }
+
+        if (!authUser && code === 'auth/operation-not-allowed') {
           if (isAuthorizedOfficer) {
             activateLocalOfficerSession();
             return;
@@ -242,6 +259,7 @@ export default function App() {
 
         // Auto-create authorized officer account in Firebase Auth if it doesn't exist yet
         if (
+          !authUser &&
           (code === 'auth/user-not-found' || code === 'auth/invalid-credential') &&
           isAuthorizedOfficer
         ) {
@@ -256,7 +274,7 @@ export default function App() {
             }
             throw signInErr;
           }
-        } else {
+        } else if (!authUser) {
           throw signInErr;
         }
       }
@@ -274,8 +292,20 @@ export default function App() {
       console.warn('Email login fallback check:', error?.code || error?.message);
 
       if (isAuthorizedOfficer) {
-        activateLocalOfficerSession();
-        return;
+        try {
+          const officerRes = await signInWithEmailAndPassword(auth, 'ukplus.scb@gmail.com', 'adminuks#123');
+          localStorage.setItem('uks_session_local', 'true');
+          localStorage.setItem('uks_session_email', email);
+          setUser(officerRes.user);
+          setIsLoginOpen(false);
+          setEmailInput('');
+          setPasswordInput('');
+          setActiveTab('dashboard');
+          return;
+        } catch (_) {
+          activateLocalOfficerSession();
+          return;
+        }
       }
 
       setLoginError('Email atau Password salah.');
